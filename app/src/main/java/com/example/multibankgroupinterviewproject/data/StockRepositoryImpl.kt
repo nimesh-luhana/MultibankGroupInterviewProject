@@ -1,5 +1,6 @@
 package com.example.multibankgroupinterviewproject.data
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,38 +38,20 @@ class StockRepositoryImpl(
     override val connectionStatus: StateFlow<Boolean> = _connectionStatus
 
     private val symbols: List<String> = listOf(
-        "AAPL",
-        "NVDA",
-        "TSLA",
-        "MSFT",
-        "GOOG",
-        "AMZN",
-        "META",
-        "NFLX",
-        "INTC",
-        "AMD",
-        "ADBE",
-        "ORCL",
-        "IBM",
-        "UBER",
-        "LYFT",
-        "SHOP",
-        "SQ",
-        "PYPL",
-        "CRM",
-        "SNOW",
-        "PLTR",
-        "BABA",
-        "NIO",
-        "SPOT",
-        "DIS"
+        "AAPL", "NVDA", "TSLA", "MSFT", "GOOG", "AMZN", "META", "NFLX", "INTC", "AMD",
+        "ADBE", "ORCL", "IBM", "UBER", "LYFT", "SHOP", "SQ", "PYPL", "CRM", "SNOW",
+        "PLTR", "BABA", "NIO", "SPOT", "DIS"
     )
 
     private var webSocket: WebSocket? = null
     private var tickerJob: Job? = null
 
     override fun start() {
-        if (webSocket != null) return
+        Log.d("StockRepository", "start() called. Current webSocket: $webSocket")
+        if (webSocket != null) {
+            Log.d("StockRepository", "start() ignored - webSocket already exists")
+            return
+        }
 
         val request = Request.Builder()
             .url("wss://ws.postman-echo.com/raw")
@@ -78,6 +61,7 @@ class StockRepositoryImpl(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    Log.d("StockRepository", "WebSocket onOpen")
                     _connectionStatus.value = true
                     startTickerLoop(webSocket)
                 }
@@ -88,6 +72,8 @@ class StockRepositoryImpl(
                             json.decodeFromString(ListSerializer(Stock.serializer()), text)
                         }.onSuccess { list ->
                             _stocks.emit(list)
+                        }.onFailure { e ->
+                            Log.e("StockRepository", "Failed to decode message", e)
                         }
                     }
                 }
@@ -97,8 +83,8 @@ class StockRepositoryImpl(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    _connectionStatus.value = false
-                    stopTickerLoop()
+                    Log.d("StockRepository", "WebSocket onClosed (code: $code, reason: $reason)")
+                    cleanupState()
                 }
 
                 override fun onFailure(
@@ -106,31 +92,38 @@ class StockRepositoryImpl(
                     t: Throwable,
                     response: okhttp3.Response?
                 ) {
-                    _connectionStatus.value = false
-                    stopTickerLoop()
+                    Log.e("StockRepository", "WebSocket onFailure: ${t.message}", t)
+                    cleanupState()
                 }
             }
         )
     }
 
     override fun stop() {
+        Log.d("StockRepository", "stop() called")
         webSocket?.close(1000, "Normal closure")
+        cleanupState()
+    }
+
+    private fun cleanupState() {
+        Log.d("StockRepository", "cleanupState() called")
         webSocket = null
         stopTickerLoop()
         _connectionStatus.value = false
     }
 
     private fun startTickerLoop(socket: WebSocket) {
-        if (tickerJob != null) return
+        if (tickerJob != null) {
+            Log.d("StockRepository", "startTickerLoop ignored - already running")
+            return
+        }
 
         var currentStocks: List<Stock> = symbols.map { symbol ->
-            Stock(
-                symbol = symbol,
-                price = initialPriceFor(symbol)
-            )
+            Stock(symbol = symbol, price = initialPriceFor(symbol))
         }
 
         tickerJob = scope.launch {
+            Log.d("StockRepository", "tickerLoop started")
             _stocks.emit(currentStocks)
 
             while (isActive && _connectionStatus.value) {
@@ -147,20 +140,23 @@ class StockRepositoryImpl(
                     currentStocks
                 )
 
-                socket.send(payload)
+                val sent = socket.send(payload)
+                if (!sent) {
+                    Log.w("StockRepository", "tickerLoop: socket.send failed")
+                }
             }
+            Log.d("StockRepository", "tickerLoop finished (isActive=$isActive, connected=${_connectionStatus.value})")
         }
     }
 
     private fun stopTickerLoop() {
+        Log.d("StockRepository", "stopTickerLoop")
         tickerJob?.cancel()
         tickerJob = null
     }
 
     private fun initialPriceFor(symbol: String): Double {
-        // Simple deterministic seed by symbol hashcode for reproducible prices
         val base = (symbol.hashCode().toLong() and 0x7FFFFFFF).toDouble()
-        return 50.0 + (base % 2500) / 10.0 // 50 - 300 range
+        return 50.0 + (base % 2500) / 10.0
     }
 }
-

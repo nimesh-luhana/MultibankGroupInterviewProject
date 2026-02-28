@@ -43,9 +43,12 @@ fun DetailScreen(
                 false -> "↓"
                 null -> ""
             }
-            val arrowColor: Color = when (state.isUp) {
-                true -> Color(0xFF2E7D32)
-                false -> Color(0xFFC62828)
+            val upColor = Color(0xFF2E7D32)
+            val downColor = Color(0xFFC62828)
+
+            val arrowColor = when (state.isUp) {
+                true -> upColor
+                false -> downColor
                 null -> MaterialTheme.colorScheme.onSurfaceVariant
             }
 
